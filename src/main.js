@@ -2034,8 +2034,6 @@ modalBox.addEventListener('click', e => {
   switch (act) {
     case 'close': closeModal(); break;
     case 'new': startGame(null); openCreator(true); break;
-    // Start fresh as if the Demon King had already fallen: straight to his curse and the five villages.
-    case 'skipNewLife': startGame({ bossDead: true }); showCurse(); break;
     case 'continue': startGame(loadSave()); break;
     case 'buy': buy(arg); break;
     case 'tab': shopTab = arg; openShop(shopTown, shopDef); break;
@@ -2102,9 +2100,7 @@ function showTitle() {
     <div class="btns">
       ${s ? `<button data-act="continue">Continue (${s.life ? 'Age ' + s.life.age : 'Lv ' + s.lvl}, ${TOWNS[s.lastTown]?.name ?? ''})</button>` : ''}
       <button data-act="new" class="${s ? 'secondary' : ''}">New Journey</button>
-      <button data-act="skipNewLife" class="secondary">Skip to the new life</button>
     </div>
-    <p class="sub center">Skip to the new life: start straight after the Demon King's curse, in the five villages.</p>
     ${CONTROLS_HTML}`, 'title');
 }
 function showHelp() {
