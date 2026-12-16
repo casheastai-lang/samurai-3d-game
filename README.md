@@ -198,6 +198,9 @@ The game is drawn like an anime:
 - **Rim light:** a soft glow catches the edges of characters and walls.
 - **Ink outlines:** traced around every shape from the depth buffer. They fade with distance and skip the grass.
 - **Color:** vivid colors with cool shadows and warm highlights.
+- **Atmosphere:** god rays stream from the sun past trees and buildings, mist pools low in the valleys, and distant hills fade into the sky.
+- **Sky:** crisp anime clouds drift overhead wherever you are.
+- **Camera:** it pulls in front of walls and roofs instead of clipping inside them.
 - **Characters:** big anime eyes, and hairstyles you choose in the creator (topknot, spiky, short, long, ponytail).
 - **Forehead protectors:** Academy graduates and their squads wear one, engraved with their village's symbol.
 

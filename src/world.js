@@ -377,6 +377,26 @@ function collideStatic(pos, r) {
     }
   }
 }
+// How far along the line from the player (t) to the camera (c) the camera can sit before
+// a building is in the way: 1 means the whole line is clear. Buildings are the solid
+// footprints the game already uses for walking; only points below roof height count.
+function cameraClear(tx, ty, tz, cx, cy, cz) {
+  const len = Math.hypot(cx - tx, cz - tz);
+  const steps = Math.ceil(len / 0.5);
+  for (let i = 1; i <= steps; i++) {
+    const f = i / steps;
+    const x = tx + (cx - tx) * f, z = tz + (cz - tz) * f, y = ty + (cy - ty) * f;
+    const list = grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
+    if (!list) continue;
+    for (const c of list) {
+      if (c.r < 1.2) continue;
+      const roof = c.r > 6 ? 16 : 6.5;
+      if (y - height(x, z) > roof) continue;
+      if (Math.hypot(x - c.x, z - c.z) < c.r + 0.3) return Math.max(0.12, (i - 1.5) / steps);
+    }
+  }
+  return 1;
+}
 function clampBounds(pos) {
   if (inInterior(pos.x)) {
     const r = roomAt(pos.x, pos.z);
@@ -1287,23 +1307,35 @@ function buildSky() {
   skyMesh.renderOrder = -10;
   scene.add(skyMesh);
 
-  // Soft billboard clouds.
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const ctx = c.getContext('2d');
-  for (let i = 0; i < 7; i++) {
-    const x = 30 + Math.random() * 68, y = 50 + Math.random() * 28, r = 22 + Math.random() * 20;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  for (let i = 0; i < 45; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.85, fog: false, depthWrite: false }));
-    s.position.set(wr(-700, 700), wr(150, 230), wr(-1300, 300));
-    const k = wr(120, 260);
-    s.scale.set(k, k * 0.45, 1);
-    s.userData.speed = wr(1, 3);
+  // Anime clouds: crisp-edged cumulus with bright tops and soft lavender undersides.
+  // They drift in a ring around the camera, so every part of every world has a sky.
+  const cloudTex = k => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const ctx = c.getContext('2d');
+    const puffs = [];
+    for (let i = 0; i < 9; i++) puffs.push([40 + Math.random() * 176, 60 + Math.random() * 28 - (i % 3) * 8, 18 + Math.random() * 26]);
+    puffs.push([128, 64, 40]);
+    const draw = (fill, dy, grow) => { ctx.fillStyle = fill; for (const [x, y, r] of puffs) { ctx.beginPath(); ctx.arc(x, y + dy, r + grow, 0, Math.PI * 2); ctx.fill(); } };
+    draw('rgba(150,160,205,0.55)', 4, 3);          // soft outline glow
+    draw('#c9cdec', 6, 0);                          // shaded underside
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, 256, 74 + (k % 3) * 4); ctx.clip();
+    draw('#ffffff', 0, 0);                          // sunlit tops
+    ctx.restore();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillRect(0, 104, 256, 24);                  // flat cloud base
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const texs = [0, 1, 2, 3].map(cloudTex);
+  for (let i = 0; i < 40; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: texs[i % 4], transparent: true, fog: false, depthWrite: false }));
+    const a = wr(0, Math.PI * 2), r = wr(350, 1100);
+    s.userData.off = new THREE.Vector3(Math.cos(a) * r, wr(170, 260), Math.sin(a) * r);
+    const k = wr(160, 320);
+    s.scale.set(k, k * 0.5, 1);
+    s.userData.speed = wr(2, 5);
+    s.renderOrder = -9;
     scene.add(s);
     clouds.push(s);
   }
@@ -1347,8 +1379,10 @@ function updateSky(camPos, dt, top, horizon, sunColor, inRealm = false) {
   skyUniforms.horizon.value.copy(horizon);
   skyUniforms.sunColor.value.copy(sunColor);
   for (const c of clouds) {
-    c.position.x += c.userData.speed * dt;
-    if (c.position.x > 800) c.position.x = -800;
+    const o = c.userData.off;
+    o.x += c.userData.speed * dt;
+    if (o.x > 1100) o.x -= 2200;
+    c.position.set(camPos.x + o.x, o.y, camPos.z + o.z);
   }
 }
 
@@ -1950,6 +1984,6 @@ function buildWorld(sc) {
 }
 
 export {
-  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, lakeAt, height, roadDist, nearestSeg, townDist, townAt, arenaDist, ninjaDist, ninjaBaseAt,
+  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, lakeAt, height, roadDist, nearestSeg, townDist, townAt, arenaDist, ninjaDist, ninjaBaseAt,
   demonBaseAt, collideStatic, clampBounds, interactables, villagers, staticNPCs, ninjaPortals, segDist,
 };

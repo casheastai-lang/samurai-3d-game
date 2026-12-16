@@ -21,7 +21,7 @@ import { applyToonShading, InkScenePass } from './anime.js';
 import { makeHumanoid, makeEnemyModel, makeShuriken, setLod, setSheathed, makeArrowMesh, setBowDraw } from './models.js';
 import { $, clamp, lerp, smooth, rand, randInt, angleLerp, wr, wrand } from './util.js';
 import {
-  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, height, nearestSeg, townAt, townDist, arenaDist, ninjaDist, ninjaBaseAt,
+  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, height, nearestSeg, townAt, townDist, arenaDist, ninjaDist, ninjaBaseAt,
   demonBaseAt, collideStatic, clampBounds, interactables, villagers, staticNPCs, segDist,
 } from './world.js';
 import {
@@ -43,7 +43,8 @@ renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xc9e2f2, 70, 260);
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 3000);
-const hemi = new THREE.HemisphereLight(0xcfe2ff, 0x5a4a35, 0.55);
+// A cool blue sky fill, so shadows read blue-violet like an anime background.
+const hemi = new THREE.HemisphereLight(0xa4bcff, 0x5a4a35, 0.55);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe2b8, 3.6);
 // Warm lantern light for whichever house interior the player is in.
@@ -55,7 +56,8 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 
 // Post-processing renders into a multisampled HDR target so edges stay smooth.
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
+// The ink pass renders the scene multisampled itself, so the later passes need no MSAA.
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType }));
 // The scene is drawn with ink outlines traced from its depth (src/anime.js).
 const inkPass = new InkScenePass(scene, camera);
 composer.addPass(inkPass);
@@ -380,7 +382,7 @@ const slashColor = () => {
 
 // ============================================================ Input
 const keys = {};
-let camYaw = 0, camPitch = 0.38, camDist = 9;
+let camYaw = 0, camPitch = 0.38, camDist = 9, camPull = 1;
 let lockFailed = false;
 let ui = 'title';
 let started = false;
@@ -3780,6 +3782,7 @@ function updateWorldState(dt) {
     scene.fog.color.set(0x2a1e14); scene.fog.near = 14; scene.fog.far = 60;
     hemi.intensity = 0.45; hemi.groundColor.set(0x5a4030);
     updateSky(camera.position, dt, PAL.day.top, PAL.day.hor, PAL.day.sun, true);
+    inkPass.setAtmosphere({ sunDir: SUN_DIR, sunColor: PAL.day.sun, fogColor: PAL.day.hor, rays: 0, indoors: true });
     refreshEnvironment('day');
     scene.environmentIntensity = 0.35;
     updateAmbient(dt, _center.set(P.pos.x, P.y, P.pos.z), 'none', time);
@@ -3858,6 +3861,7 @@ function updateWorldState(dt) {
   hemi.intensity = lerp(base.hemi, PAL.ash.hemi, a);
   hemi.groundColor.set(realm ? 0x8a2a10 : 0x5a4a35);
   updateSky(camera.position, dt, skyTop, skyHor, sunCol, !!realm || nwOn);
+  inkPass.setAtmosphere({ sunDir: SUN_DIR, sunColor: sunCol, fogColor: skyHor, rays: resScale > 0.85 ? 24 : resScale > 0.65 ? 12 : 0, indoors: false });
   refreshEnvironment(realm ? 'realm' : nwOn ? 'nw' + sec.key : a > 0.5 ? 'ash' : 'day');
   scene.environmentIntensity = realm ? 0.5 : lerp(0.8, 0.55, a);
   const marsh = REGIONS[regionIndex(P.pos.x, P.pos.z)]?.name === 'Firefly Marsh';
@@ -3885,6 +3889,11 @@ function updateCamera(dt) {
   const tx = P.pos.x, ty = P.y + 0.5 + 1.3 * ageScale(), tz = P.pos.z;
   const cp = Math.cos(camPitch);
   let cx = tx + Math.sin(camYaw) * cp * camDist, cy = ty + Math.sin(camPitch) * camDist + 0.6, cz = tz + Math.cos(camYaw) * cp * camDist;
+  // Pull the camera in front of any wall or roof between it and the player: in fast,
+  // back out slowly, so it never sits inside a building.
+  const clear = inInterior(P.pos.x) ? 1 : cameraClear(tx, ty, tz, cx, cy, cz);
+  camPull = clear < camPull ? clear : lerp(camPull, clear, 1 - Math.exp(-2.5 * dt));
+  cx = tx + (cx - tx) * camPull; cy = ty + (cy - ty) * camPull; cz = tz + (cz - tz) * camPull;
   cy = Math.max(cy, height(cx, cz) + 0.7);
   if (shakeAmt > 0) {
     cx += rand(-1, 1) * shakeAmt * 0.4; cy += rand(-1, 1) * shakeAmt * 0.4; cz += rand(-1, 1) * shakeAmt * 0.4;
@@ -4015,7 +4024,7 @@ window.__game = {
   renderer, P, enemies, TOWNS, interactables, NINJA_BASES, DEMON_BASES, projectiles,
   get boss() { return boss; }, get ui() { return ui; }, get gfxHigh() { return gfxHigh; },
   setCam(yaw, pitch, dist) { camYaw = yaw; camPitch = pitch; camDist = dist; },
-  unsheath, startNewLife, finishTask, moveLog, attackTurns, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
+  unsheath, startNewLife, finishTask, moveLog, attackTurns, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
 };
 
 const clock = new THREE.Clock();

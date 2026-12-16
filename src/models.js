@@ -290,7 +290,8 @@ export function makeHumanoid(o = {}) {
   const skin = M(o.skin ?? 0xe0b48a, { roughness: 0.55, bumpMap: grainTex(), bumpScale: 0.15 });
   const dark = M(0x1d1a18, { roughness: 0.7 });
   const under = M(0xe9e2d4, fabric());
-  const hairM = M(o.hair ?? 0x14100c, { roughness: 0.5 });
+  // Glossy anime hair: the low roughness gives it a bright sheen band.
+  const hairM = M(o.hair ?? 0x14100c, { roughness: 0.3 });
 
   // Kimono torso, rounded shoulders, white under-collar and an obi sash.
   add(body, new THREE.CylinderGeometry(0.34, 0.29, 0.86, 15), cloth, 0, 0.47, 0).scale.z = 0.66;
