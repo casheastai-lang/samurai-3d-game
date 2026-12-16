@@ -106,6 +106,12 @@ export class InkScenePass extends Pass {
     this.material = new THREE.ShaderMaterial({ ...inkShader, uniforms: THREE.UniformsUtils.clone(inkShader.uniforms), depthTest: false, depthWrite: false });
     this.quad = new FullScreenQuad(this.material);
   }
+  // Multisampling for the scene: 4 on High, none on Medium. The target is rebuilt on change.
+  setSamples(n) {
+    if (this.rt.samples === n) return;
+    this.rt.samples = n;
+    this.rt.dispose();
+  }
   setSize(w, h) {
     this.rt.setSize(w, h);
     this.material.uniforms.uTexel.value.set(1 / w, 1 / h);

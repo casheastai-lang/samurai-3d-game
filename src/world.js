@@ -377,6 +377,28 @@ function collideStatic(pos, r) {
     }
   }
 }
+// Move a point out of any building, fence, tree or prop footprint, so a quest target
+// placed there can always be reached. Returns a new {x, z}.
+function freeSpot(x, z, clearance = 1.2) {
+  const p = { x, z };
+  for (let it = 0; it < 12; it++) {
+    let moved = false;
+    for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) {
+      const list = grid.get((Math.floor(p.x / CELL) + gx) + ',' + (Math.floor(p.z / CELL) + gz));
+      if (!list) continue;
+      for (const c of list) {
+        const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), min = c.r + clearance;
+        if (d < min) {
+          const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0;
+          p.x = c.x + ux * (min + 0.05); p.z = c.z + uz * (min + 0.05);
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return p;
+}
 // How far along the line from the player (t) to the camera (c) the camera can sit before
 // a building is in the way: 1 means the whole line is clear. Buildings are the solid
 // footprints the game already uses for walking; only points below roof height count.
@@ -1303,7 +1325,7 @@ function buildSky() {
       }`,
   });
   skyMat = mat;
-  skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1300, 32, 16), mat);
+  skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 16), mat);
   skyMesh.renderOrder = -10;
   scene.add(skyMesh);
 
@@ -1656,7 +1678,9 @@ function buildAcademy(t, at, keepClear) {
   }
   // Footwork rings: a winding course through the yard and the street beside it.
   for (let k = 0; k < 6; k++) {
-    const a = toC + k * 1.05 + 0.4, r = k % 2 ? 4.5 : 10.5;
+    // Inside the open yard (radius 8), between the dummies and the targets, so every
+    // ring can be reached.
+    const a = toC + k * 1.05 + 0.4, r = k % 2 ? 2.6 : 5.4;
     site.rings.push({ x: cx + Math.sin(a) * r, z: cz + Math.cos(a) * r });
   }
   // Weapon rack and banners.
@@ -1928,7 +1952,7 @@ function buildNwTrees() {
   const dummy = new THREE.Object3D();
   const round = [], pines = [], dead = [];
   const roundSec = [], pineSec = [];
-  for (let i = 0; i < 9000 * NWS * NWS * 0.8; i++) {
+  for (let i = 0; i < 9000 * NWS * NWS * 0.5; i++) {
     const a = wr(0, Math.PI * 2), r = Math.sqrt(wrand()) * (NW.r - 45);
     const x = NW.x + Math.cos(a) * r, z = NW.z + Math.sin(a) * r;
     if (r < HUB_R + 10 || roadDist(x, z) < 7 || townDist(x, z) < 6 || lakeDist(x, z) < 3) continue;
@@ -1949,22 +1973,22 @@ function buildNwTrees() {
   const barkMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, map: barkTex(), roughness: 0.95 });
   const trunk = new THREE.CylinderGeometry(0.22, 0.4, 4, 7).translate(0, 2, 0);
   const crown = mergeGeos([
-    lumpy(new THREE.SphereGeometry(2.1, 12, 9), 0.3, 1).translate(0, 4.8, 0),
-    lumpy(new THREE.SphereGeometry(1.5, 10, 8), 0.3, 2).translate(1.1, 4.0, 0.4),
-    lumpy(new THREE.SphereGeometry(1.4, 10, 8), 0.3, 3).translate(-0.9, 4.2, -0.6),
+    lumpy(new THREE.SphereGeometry(2.1, 9, 7), 0.3, 1).translate(0, 4.8, 0),
+    lumpy(new THREE.SphereGeometry(1.5, 8, 6), 0.3, 2).translate(1.1, 4.0, 0.4),
+    lumpy(new THREE.SphereGeometry(1.4, 8, 6), 0.3, 3).translate(-0.9, 4.2, -0.6),
   ]);
   const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
   addWind(leafMat, 0.12, 0.05);
   const LEAF = ELEMENTS.map(el => new THREE.Color(el.leaf));
   const tint = sec => (col, i) => { col.copy(LEAF[sec[i]]).offsetHSL((Math.sin(i * 7.1) * 0.5) * 0.04, 0, (Math.sin(i * 3.3)) * 0.06); };
   const all = [...round, ...pines, ...dead];
-  if (all.length) chunkedInstances(trunk, barkMat, all, { cell: 96, range: 240 });
-  if (round.length) chunkedInstances(crown, leafMat, round, { cell: 96, range: 240, tint: tint(roundSec) });
+  if (all.length) chunkedInstances(trunk, barkMat, all, { cell: 96, range: 175 });
+  if (round.length) chunkedInstances(crown, leafMat, round, { cell: 96, range: 175, tint: tint(roundSec) });
   const pineGeo = mergeGeos([0, 1, 2, 3].map(k => new THREE.ConeGeometry(2.2 - k * 0.45, 2.2, 8).translate(0, 2.4 + k * 1.3, 0)));
   const snowTint = (col, i) => { col.copy(LEAF[pineSec[i]]); if (ELEMENTS[pineSec[i]].key === 'ice') col.lerp(new THREE.Color(0xeef4fa), 0.55); };
-  if (pines.length) chunkedInstances(pineGeo, leafMat, pines, { cell: 96, range: 240, tint: snowTint });
+  if (pines.length) chunkedInstances(pineGeo, leafMat, pines, { cell: 96, range: 175, tint: snowTint });
   const branches = mergeGeos([0, 1, 2].map(k => new THREE.CylinderGeometry(0.06, 0.14, 2.2, 5).translate(0, 1.1, 0).rotateZ(0.7).rotateY(k * 2.1).translate(0, 3, 0)));
-  if (dead.length) chunkedInstances(branches, new THREE.MeshStandardMaterial({ color: 0x1e1612, roughness: 1 }), dead, { cell: 96, range: 240 });
+  if (dead.length) chunkedInstances(branches, new THREE.MeshStandardMaterial({ color: 0x1e1612, roughness: 1 }), dead, { cell: 96, range: 175 });
 }
 
 function buildWorld(sc) {
@@ -1984,6 +2008,6 @@ function buildWorld(sc) {
 }
 
 export {
-  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, lakeAt, height, roadDist, nearestSeg, townDist, townAt, arenaDist, ninjaDist, ninjaBaseAt,
+  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, freeSpot, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, lakeAt, height, roadDist, nearestSeg, townDist, townAt, arenaDist, ninjaDist, ninjaBaseAt,
   demonBaseAt, collideStatic, clampBounds, interactables, villagers, staticNPCs, ninjaPortals, segDist,
 };

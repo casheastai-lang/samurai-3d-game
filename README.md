@@ -14,6 +14,26 @@ npx http-server -p 8080 .     # or: python3 -m http.server 8080
 Then open http://localhost:8080. It also works as-is on GitHub Pages. Three.js is vendored in `vendor/`,
 so no install or internet connection is needed.
 
+### Main menu
+
+The game opens on a main menu:
+- **Continue** picks up your saved game.
+- **Chapter 1 · The Tokaido Road** starts a new journey at Quest 1 in Sakura Village.
+- **Chapter 2 · A New Life** stays locked until you defeat the Demon King in Chapter 1.
+- **Graphics** sets Low, Medium or High. G switches it in game, and the game drops a level by itself if it is running slowly.
+
+Chapter 1 has ten quests, shown at the top of the screen with a gold and XP reward for each:
+1. Talk to the elder.
+2. Defeat three bandits.
+3. Reach Kawaguchi.
+4. Defeat the Kage master.
+5. Buy a better sword.
+6. Reach Miyako.
+7. Defeat an oni captain.
+8. Reach Kurogane.
+9. Reach Hagane.
+10. Defeat Shuten-doji.
+
 ## Controls
 
 | Key | Action |
@@ -31,7 +51,7 @@ so no install or internet connection is needed.
 | E | Talk, trade, pray at shrines, open chests |
 | 1 / 2 | Drink a healing potion / elixir |
 | I | Inventory: swap swords and outfits |
-| M / H / G | World map / help / graphics quality (High: glow, grass, sharp shadows; Fast: for weaker computers) |
+| M / H / G | World map / help / graphics quality (High → Medium → Low) |
 
 ## The journey
 

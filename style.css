@@ -266,3 +266,17 @@ button.secondary:hover:not(:disabled) { background: #3a322b; }
 .rank-B { background: #7dff8a; }
 .rank-A { background: #ffb84a; }
 .rank-S { background: linear-gradient(135deg, #ff5a5a, #ffd860); box-shadow: 0 0 10px #ff8a4a; }
+
+/* ---------- Main menu ---------- */
+.menu { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.chapter { text-align: left; padding: 12px 16px; background: #2a2420; border-color: var(--edge); }
+.chapter b { display: block; font-size: 18px; }
+.chapter span { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-top: 3px; }
+.chapter.cont { background: #6e1d16; border-color: #c0392b; }
+.chapter.cont span { color: #f0dcd0; }
+.chapter:hover:not(:disabled) { background: #3a322b; }
+.chapter.cont:hover { background: #8e271d; }
+.qrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.qrow span { width: 80px; color: var(--muted); font-weight: 700; }
+.qbtn { background: #2a2420; border-color: var(--edge); font-size: 14px; padding: 6px 14px; }
+.qbtn.on { background: #6e1d16; border-color: #c0392b; }

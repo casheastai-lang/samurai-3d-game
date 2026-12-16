@@ -15,13 +15,13 @@ import {
   lungeSpeed, activeLength, totalTime, engageRange, AttackTokens,
 } from './enemyMoves.js';
 import {
-  initFire, updateFire, setFireSites, setFireQuality, fireWall, fireWhirl, attachFlame, smoke, embers, impactSmoke, hazeShader, flashAllowed,
+  initFire, updateFire, setFireSites, setFireQuality, hazeUniforms, fireWall, fireWhirl, attachFlame, smoke, embers, impactSmoke, hazeShader, flashAllowed,
 } from './fireVfx.js';
 import { applyToonShading, InkScenePass } from './anime.js';
 import { makeHumanoid, makeEnemyModel, makeShuriken, setLod, setSheathed, makeArrowMesh, setBowDraw } from './models.js';
 import { $, clamp, lerp, smooth, rand, randInt, angleLerp, wr, wrand } from './util.js';
 import {
-  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, height, nearestSeg, townAt, townDist, arenaDist, ninjaDist, ninjaBaseAt,
+  buildWorld, updateSky, updateChunks, setGrassEnabled, frostAmt, fireSites, cameraClear, freeSpot, inNewWorld, inInterior, roomAt, rooms, nwSector, nwWeights, nwSite, makeEnvScene, SUN_DIR, height, nearestSeg, townAt, townDist, arenaDist, ninjaDist, ninjaBaseAt,
   demonBaseAt, collideStatic, clampBounds, interactables, villagers, staticNPCs, segDist,
 } from './world.js';
 import {
@@ -42,7 +42,8 @@ renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xc9e2f2, 70, 260);
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 3000);
+// Fog hides everything past a few hundred meters; the far plane stops the GPU drawing it.
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1300);
 // A cool blue sky fill, so shadows read blue-violet like an anime background.
 const hemi = new THREE.HemisphereLight(0xa4bcff, 0x5a4a35, 0.55);
 scene.add(hemi);
@@ -62,7 +63,8 @@ const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(window
 const inkPass = new InkScenePass(scene, camera);
 composer.addPass(inkPass);
 // Heat haze over fire, from fireVfx.js (the material is shared so its uniforms stay live).
-composer.addPass(new ShaderPass(new THREE.ShaderMaterial(hazeShader)));
+const hazePass = new ShaderPass(new THREE.ShaderMaterial(hazeShader));
+composer.addPass(hazePass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.5, 0.5, 0.95);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
@@ -100,12 +102,20 @@ function refreshEnvironment(key) {
   envRT = rt;
 }
 
-let gfxHigh = true;
-try { gfxHigh = localStorage.getItem('roninsroad.gfx') !== 'low'; } catch { /* default high */ }
+// Graphics quality. Low: no post effects (fastest). Medium: outlines, glow and mist at
+// native resolution without multisampling. High: everything, multisampled, god rays.
+const QUALITY = {
+  low: { name: 'Low', pr: 1, shadow: 1024, samples: 0, rays: 0 },
+  medium: { name: 'Medium', pr: 1, shadow: 1536, samples: 0, rays: 8 },
+  high: { name: 'High', pr: 1.5, shadow: 2048, samples: 4, rays: 24 },
+};
+let quality = 'high';
+try { const q = localStorage.getItem('roninsroad.gfx'); if (QUALITY[q]) quality = q; } catch { /* default high */ }
+let gfxHigh = quality !== 'low';
 // Dynamic resolution: the render scale drops when frames take too long and climbs back
 // when there is headroom. If it bottoms out on High, the game switches itself to Fast.
 let resScale = 1, frameAvg = 1 / 60, slowFor = 0, tuneTimer = 0;
-const basePixelRatio = () => Math.min(window.devicePixelRatio, gfxHigh ? 1.5 : 1);
+const basePixelRatio = () => Math.min(window.devicePixelRatio, QUALITY[quality].pr);
 function applyResolution() {
   const pr = basePixelRatio() * resScale;
   renderer.setPixelRatio(pr);
@@ -114,9 +124,12 @@ function applyResolution() {
   composer.setSize(window.innerWidth, window.innerHeight);
 }
 function applyGfx() {
+  gfxHigh = quality !== 'low';
+  inkPass.setSamples(QUALITY[quality].samples);
+  setFireQuality(quality === 'high');
   applyResolution();
   setGrassEnabled(gfxHigh);
-  const ms = gfxHigh ? 2048 : 1024;
+  const ms = QUALITY[quality].shadow;
   if (sun.shadow.mapSize.x !== ms) {
     sun.shadow.mapSize.set(ms, ms);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -131,11 +144,13 @@ function tuneResolution(rawDt) {
   if (frameAvg > 1 / 45 && resScale > 0.55) { resScale = Math.max(0.55, resScale - 0.1); applyResolution(); }
   else if (frameAvg < 1 / 58 && resScale < 1) { resScale = Math.min(1, resScale + 0.05); applyResolution(); }
   slowFor = frameAvg > 1 / 30 && resScale <= 0.55 ? slowFor + 1 : 0;
-  if (slowFor >= 4 && gfxHigh && started) {
-    gfxHigh = false;
+  if (slowFor >= 4 && quality !== 'low' && started) {
+    // Still too slow at the lowest resolution: step the quality down one level.
+    quality = quality === 'high' ? 'medium' : 'low';
     slowFor = 0;
+    resScale = 1;
     applyGfx();
-    banner('', 'Switched to Fast graphics to keep the game smooth (press G to change)', 3);
+    banner('', `Graphics set to ${QUALITY[quality].name} to keep the game smooth (G to change)`, 3);
   }
 }
 applyGfx();
@@ -314,7 +329,43 @@ const P = {
   sheathed: true, combatT: 0, sheathT: 0,
   style: 'two', bow: 'hankyu', ownedBows: ['hankyu'],
   life: null, looted: [], outside: null, houseId: null, artCd: 0, hiddenT: 0,
+  quest: 0, questCount: 0, flags: {},
 };
+// ============================================================ Chapter 1 quests
+// The main story of the Tokaido road as numbered quests, shown in the tracker. Each one
+// completes on its own when its goal is met.
+const CH1_QUESTS = [
+  { text: 'Talk to the elder of Sakura Village', done: () => P.flags.elder0 },
+  { text: 'Defeat bandits on the Bamboo Road', kill: 'bandit', n: 3 },
+  { text: 'Travel north to Kawaguchi', done: () => P.discovered.includes(1) },
+  { text: 'Break the seal of the Kage Hideout: defeat its ninja master (west of the road)', done: () => P.mastersDead.includes(0) },
+  { text: 'Buy a better weapon at a town shop', done: () => P.weapon !== 'worn' || P.bow !== 'hankyu' },
+  { text: 'Reach Miyako, the Capital', done: () => P.discovered.includes(2) },
+  { text: 'Defeat an oni captain on the Stone Pass', kill: 'captain', n: 1 },
+  { text: 'Reach Kurogane Castle City', done: () => P.discovered.includes(5) },
+  { text: 'Reach Hagane, the Last Citadel', done: () => P.discovered.includes(8) },
+  { text: 'Climb Oni Mountain and defeat Shuten-doji, the Demon King', done: () => P.bossDead },
+];
+function questDone(q) { return q.kill ? P.questCount >= q.n : q.done(); }
+function checkChapterQuest() {
+  if (P.life || P.quest >= CH1_QUESTS.length) return;
+  const q = CH1_QUESTS[P.quest];
+  if (!questDone(q)) return;
+  const n = P.quest + 1;
+  P.quest++;
+  P.questCount = 0;
+  const gold = 25 * n;
+  P.gold += gold;
+  gainXP(30 * n);
+  if (P.quest < CH1_QUESTS.length) banner(`Quest ${n} complete`, `+${gold} gold. Next: ${CH1_QUESTS[P.quest].text}`, 3.5);
+  updateQuest();
+  save();
+}
+function questKill(e) {
+  const q = CH1_QUESTS[P.quest];
+  if (!P.life && q?.kill && e.type === q.kill) { P.questCount++; updateQuest(); }
+}
+
 // Rival villages: from this age on, the other villages treat you as a warrior of yours.
 const RIVAL_AGE = 14;
 const relOf = k => (P.life ? P.life.rel[k] : 0);
@@ -469,12 +520,15 @@ function updateHint() {
   const art = P.life && P.life.age >= ART_AGE ? ` &middot; V ${ELEMENTS[P.life.village].art.name}` : '';
   el.innerHTML = `WASD move &middot; ${attack} &middot; Q block/parry &middot; X ${STYLES[P.style].special}${art} &middot; Tab lock-on &middot; Space jump &middot; F dodge &middot; E interact &middot; 1/2 heal &middot; I inventory &middot; M map &middot; H help`;
 }
-function toggleGfx() {
-  gfxHigh = !gfxHigh;
-  try { localStorage.setItem('roninsroad.gfx', gfxHigh ? 'high' : 'low'); } catch { /* ignore */ }
+function setQuality(q) {
+  quality = q;
+  try { localStorage.setItem('roninsroad.gfx', q); } catch { /* ignore */ }
+  resScale = 1;
   applyGfx();
-  setFireQuality(gfxHigh);
-  banner('', gfxHigh ? 'Graphics: High (glow, sharp shadows)' : 'Graphics: Fast (no glow, lower resolution)', 1.6);
+}
+function toggleGfx() {
+  setQuality(quality === 'high' ? 'medium' : quality === 'medium' ? 'low' : 'high');
+  banner('', `Graphics: ${QUALITY[quality].name}`, 1.6);
 }
 
 // ============================================================ Player actions
@@ -1464,6 +1518,7 @@ function killEnemy(e) {
   floatText(new THREE.Vector3(e.pos.x, y, e.pos.z), '+' + e.xp + ' xp', 'xp', 1.3);
   burst(e.pos.x, y - e.def.scale, e.pos.z, 40, DEMON_TYPES.has(e.type) ? 0x9a3aff : 0xffb347, 4, 6, 1.1, 3);
   gainXP(e.xp);
+  questKill(e);
   lifeKill(e);
   hitstop = Math.max(hitstop, 0.08);
   if (e.role) { slowmo = 0.9; shake(0.6); fovKick = 6; }
@@ -1695,11 +1750,15 @@ function updateEnemies(dt, playerSafe) {
       else if (!e.role && !e.summoned && e.deadT > 75 && dist > 80) respawnEnemy(e);
       continue;
     }
+    // Far idle enemies cost nothing: hidden and skipped.
+    if (dist > 120 && e.state === 'idle') {
+      if (e.rig.root.visible) { e.rig.root.visible = false; if (e.bar) e.bar.visible = false; }
+      continue;
+    }
     e.rig.root.visible = dist < 85 + 25 * d.scale;
     // Far enemies swap to a single-mesh stand-in and skip limb animation.
-    e.far = dist > 38 + 6 * d.scale && !e.role;
-    setLod(e.rig, e.far);
-    if (dist > 120 && e.state === 'idle') { if (e.bar) e.bar.visible = false; continue; }
+    const far = dist > 38 + 6 * d.scale && !e.role;
+    if (far !== e.far) { e.far = far; setLod(e.rig, far); }
     activeList.push(e);
     if (e.role && !['idle', 'return'].includes(e.state)) engaged = e;
 
@@ -2037,6 +2096,11 @@ modalBox.addEventListener('click', e => {
     case 'close': closeModal(); break;
     case 'new': startGame(null); openCreator(true); break;
     case 'continue': startGame(loadSave()); break;
+    case 'chapter': startChapter(Number(arg), false); break;
+    case 'chapterGo': startChapter(Number(arg), true); break;
+    case 'menu': showTitle(); break;
+    case 'howto': showHelp(true); break;
+    case 'quality': setQuality(arg); showTitle(); break;
     case 'buy': buy(arg); break;
     case 'tab': shopTab = arg; openShop(shopTown, shopDef); break;
     case 'equipW': equipWeapon(arg); break;
@@ -2089,26 +2153,46 @@ const CONTROLS_HTML = `
     <kbd>M / H / G</kbd><span>World map / this help / graphics quality</span>
   </div>`;
 
+// ============================================================ Main menu
 function showTitle() {
   const s = loadSave();
+  const unlocked = chapter2Unlocked();
+  const cont = s ? (s.life
+    ? `Chapter 2 &middot; Age ${s.life.age}, ${TOWNS[s.lastTown]?.name ?? ''}`
+    : `Chapter 1 &middot; Quest ${Math.min((s.quest ?? 0) + 1, CH1_QUESTS.length)} &middot; Lv ${s.lvl}, ${TOWNS[s.lastTown]?.name ?? ''}`) : '';
+  const q = k => `<button class="qbtn ${quality === k ? 'on' : ''}" data-act="quality|${k}">${QUALITY[k].name}</button>`;
   openModal(`
     <div class="kanji">浪人の道</div>
     <h1>Ronin's Road</h1>
     <p class="sub center">A samurai's journey from town to town</p>
-    <p>Demons have poured down from Oni Mountain. Walk the road north from <b>Sakura Village</b>
-    to Kurogane Fort. Raid the <b>ninja bases</b> beside the road and defeat their masters to open
-    <b>portals to demon fortresses</b>, where warlords guard legendary swords. Buy new blades and
-    outfits in every town, then slay <b>Shuten-doji, the Demon King</b>.</p>
-    <div class="btns">
-      ${s ? `<button data-act="continue">Continue (${s.life ? 'Age ' + s.life.age : 'Lv ' + s.lvl}, ${TOWNS[s.lastTown]?.name ?? ''})</button>` : ''}
-      <button data-act="new" class="${s ? 'secondary' : ''}">New Journey</button>
-    </div>
-    ${CONTROLS_HTML}`, 'title');
+    <div class="menu">
+      ${s ? `<button class="chapter cont" data-act="continue"><b>Continue</b><span>${cont}</span></button>` : ''}
+      <button class="chapter" data-act="chapter|1"><b>Chapter 1 &middot; The Tokaido Road</b>
+        <span>Begin at Quest 1 in Sakura Village. Walk the road north, raid the ninja bases and defeat Shuten-doji, the Demon King.</span></button>
+      <button class="chapter" data-act="chapter|2" ${unlocked ? '' : 'disabled'}><b>Chapter 2 &middot; A New Life</b>
+        <span>${unlocked ? 'The Demon King\'s curse: reborn as a child in the five villages.' : '&#128274; Defeat the Demon King in Chapter 1 to unlock.'}</span></button>
+      <div class="qrow"><span>Graphics</span>${q('low')}${q('medium')}${q('high')}</div>
+      <p class="sub center">High looks best; Medium and Low run faster on weaker computers. G changes it in game.</p>
+      <div class="btns"><button class="secondary" data-act="howto">How to play</button></div>
+    </div>`, 'title');
 }
-function showHelp() {
+function startChapter(n, confirmed) {
+  const s = loadSave();
+  if (s && !confirmed) {
+    openModal(`<h2>Start Chapter ${n}?</h2><p>This replaces your saved game.</p>
+      <div class="btns"><button data-act="chapterGo|${n}">Start Chapter ${n}</button><button class="secondary" data-act="menu">Back</button></div>`, 'title');
+    return;
+  }
+  if (n === 1) { startGame(null); openCreator(true); return; }
+  if (!chapter2Unlocked()) { showTitle(); return; }
+  // Chapter 2 opens on the Demon King's curse, then the choice of village.
+  startGame({ bossDead: true });
+  showCurse();
+}
+function showHelp(fromMenu = false) {
   openModal(`<h2>How to play</h2>${CONTROLS_HTML}
     <p class="sub">Towns are safe: demons will not follow you inside. Shrines restore health, save your progress and let you travel to any town you have found. Defeat a ninja master to open the portal in their base.</p>
-    <div class="btns"><button data-act="close">Back to the road</button></div>`, 'help');
+    <div class="btns">${fromMenu ? '<button data-act="menu">Back to the menu</button>' : '<button data-act="close">Back to the road</button>'}</div>`, fromMenu ? 'title' : 'help');
 }
 
 function nearInteract() {
@@ -2346,6 +2430,7 @@ function travel(i) {
   }, 500);
 }
 function openElder(town) {
+  if (town.index === 0 && !P.life) P.flags.elder0 = true;
   const L = P.life, task = L?.task;
   if (L?.lesson?.type === 'deliver' && L.lesson.target === town.index) {
     openModal(`<h2>${town.elderTitle}</h2><p>&ldquo;A letter from ${ACADEMY_MASTER[L.village]}? You walked all this way alone? Well done, little one.&rdquo;</p>
@@ -2468,8 +2553,19 @@ function setLook(arg) {
   renderCreator();
 }
 
+const PROGRESS_KEY = 'roninsroad.progress';
+function progress() {
+  try { return JSON.parse(localStorage.getItem(PROGRESS_KEY)) ?? {}; } catch { return {}; }
+}
+function chapter2Unlocked() {
+  if (progress().ch1Cleared) return true;
+  // Saves from before chapters: a real win, not a shortcut (a level 1 save never fought him).
+  const s = loadSave();
+  return !!(s && s.bossDead && s.lvl >= 10 && s.kills >= 30);
+}
 function victory() {
   P.bossDead = true;
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...progress(), ch1Cleared: true })); } catch { /* ignore */ }
   save();
   banner('Victory', 'Shuten-doji is slain', 4);
   setTimeout(() => {
@@ -2607,6 +2703,15 @@ function taskText(t) {
 }
 function updateQuest() {
   const q = $('quest'), L = P.life;
+  if (!L) {
+    // Chapter 1: the main story quest.
+    if (!started || P.quest >= CH1_QUESTS.length || P.pos.x < NEW_X) { q.classList.add('hidden'); return; }
+    const cq = CH1_QUESTS[P.quest];
+    q.classList.remove('hidden');
+    q.style.setProperty('--el', '#e8c15a');
+    q.innerHTML = `<div class="qage">Chapter 1 &middot; The Tokaido Road</div><b>Quest ${P.quest + 1} of ${CH1_QUESTS.length}</b><span>${cq.text}${cq.kill ? ` (${P.questCount}/${cq.n})` : ''}</span>`;
+    return;
+  }
   const lines = [];
   if (L) {
     if (L.task) lines.push([taskTitle(L.task), taskText(L.task), null]);
@@ -2632,7 +2737,8 @@ function spawnPickups(n) {
     const x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
     if (townDist(x, z) < 3 || Math.hypot(x - NW.x, z - NW.z) > NW.r - 40 || height(x, z) < -0.3) continue;
     const m = new THREE.Mesh(geo, pickupMat.get(el.key));
-    m.position.set(x, height(x, z) + 0.8, z);
+    const fp = freeSpot(x, z, 0.8);
+    m.position.set(fp.x, height(fp.x, fp.z) + 0.8, fp.z);
     scene.add(m);
     pickups.push(m);
     i++;
@@ -3204,6 +3310,8 @@ function ensureSpar(forReal, tough) {
 function showRings() {
   clearRings();
   const ac = academyHere();
+  // Every ring must be reachable: nudge any that overlap a dummy, target or building.
+  if (!ac.ringsChecked) { ac.rings = ac.rings.map(r => freeSpot(r.x, r.z, 1.4)); ac.ringsChecked = true; }
   const geo = new THREE.TorusGeometry(1.3, 0.12, 8, 28);
   ac.rings.forEach((r, i) => {
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffe080, emissive: 0xffc040, emissiveIntensity: i === 0 ? 2.4 : 0.6 }));
@@ -3324,7 +3432,7 @@ function wildSpot(minD, maxD) {
   for (let k = 0; k < 200; k++) {
     const a = Math.random() * Math.PI * 2, r = rand(minD, maxD);
     const x = home.x + Math.cos(a) * r, z = home.z + Math.sin(a) * r;
-    if (townDist(x, z) > 40 && height(x, z) > -0.3 && Math.hypot(x - NW.x, z - NW.z) < NW.r - 80) return { x, z };
+    if (townDist(x, z) > 40 && height(x, z) > -0.3 && Math.hypot(x - NW.x, z - NW.z) < NW.r - 80) return freeSpot(x, z, 4);
   }
   return { x: home.x + (NW.x - home.x) * 0.2, z: home.z + (NW.z - home.z) * 0.2 };
 }
@@ -3337,7 +3445,7 @@ function startSquadMission(rank) {
   const home = ELEMENTS[L.village].town;
   if (m.type === 'cat') {
     const a = Math.random() * Math.PI * 2, d = home.r + rand(30, 90);
-    m.spot = { x: home.x + Math.cos(a) * d, z: home.z + Math.sin(a) * d };
+    m.spot = freeSpot(home.x + Math.cos(a) * d, home.z + Math.sin(a) * d, 1.5);
   } else if (m.type === 'escort') {
     m.dest = ELEMENTS[(L.village + (Math.random() < 0.5 ? 1 : 4)) % 5].town.index;
   } else if (m.type === 'rogue' || m.type === 'warlord') {
@@ -3861,7 +3969,8 @@ function updateWorldState(dt) {
   hemi.intensity = lerp(base.hemi, PAL.ash.hemi, a);
   hemi.groundColor.set(realm ? 0x8a2a10 : 0x5a4a35);
   updateSky(camera.position, dt, skyTop, skyHor, sunCol, !!realm || nwOn);
-  inkPass.setAtmosphere({ sunDir: SUN_DIR, sunColor: sunCol, fogColor: skyHor, rays: resScale > 0.85 ? 24 : resScale > 0.65 ? 12 : 0, indoors: false });
+  const rays = QUALITY[quality].rays;
+  inkPass.setAtmosphere({ sunDir: SUN_DIR, sunColor: sunCol, fogColor: skyHor, rays: resScale > 0.85 ? rays : resScale > 0.65 ? rays >> 1 : 0, indoors: false });
   refreshEnvironment(realm ? 'realm' : nwOn ? 'nw' + sec.key : a > 0.5 ? 'ash' : 'day');
   scene.environmentIntensity = realm ? 0.5 : lerp(0.8, 0.55, a);
   const marsh = REGIONS[regionIndex(P.pos.x, P.pos.z)]?.name === 'Firefly Marsh';
@@ -3941,7 +4050,7 @@ function save() {
       ownedWeapons: P.ownedWeapons, skin: P.skin, ownedSkins: P.ownedSkins, look: P.look,
       style: P.style, bow: P.bow, ownedBows: P.ownedBows,
       mastersDead: P.mastersDead, warlordsDead: P.warlordsDead, chestsLooted: P.chestsLooted,
-      life: P.life, looted: P.looted,
+      life: P.life, looted: P.looted, quest: P.quest, questCount: P.questCount, flags: P.flags,
     }));
   } catch { /* storage unavailable: play on without saving */ }
 }
@@ -3981,8 +4090,11 @@ function startGame(s) {
     lvl: 1, xp: 0, gold: 0, potions: 2, elixirs: 0, weapon: 'worn', armor: 'cloth', charms: [],
     discovered: [0], lastTown: 0, bossDead: false, kills: 0, ownedWeapons: ['worn'], skin: 'ronin', ownedSkins: ['ronin', 'custom'],
     look: { ...DEFAULT_LOOK }, style: 'two', bow: 'hankyu', ownedBows: ['hankyu'],
-    mastersDead: [], warlordsDead: [], chestsLooted: [], life: null, looted: [],
+    mastersDead: [], warlordsDead: [], chestsLooted: [], life: null, looted: [], quest: 0, questCount: 0, flags: {},
   }, s ?? {});
+  P.flags = { ...(P.flags ?? {}) };
+  // Saves from before the quest line: anyone already past Sakura Village has met the elder.
+  if (s && s.quest === undefined && P.discovered.length > 1) P.flags.elder0 = true;
   P.looted = [...(P.looted ?? [])];
   P.outside = null; P.houseId = null;
   P.life = P.life ? { ...P.life } : null;
@@ -4009,8 +4121,7 @@ function startGame(s) {
   banner(TOWNS[P.lastTown].name, P.life ? `Age ${P.life.age} · your new life continues` : s ? 'Your journey continues' : 'Talk to the elder, then head north', 3);
   save();
   updateQuest();
-  // Beat the game before the new world existed? The curse catches up with you now.
-  if (P.bossDead && !P.life) setTimeout(showCurse, 2500);
+
 }
 
 // ============================================================ Boot
@@ -4024,7 +4135,7 @@ window.__game = {
   renderer, P, enemies, TOWNS, interactables, NINJA_BASES, DEMON_BASES, projectiles,
   get boss() { return boss; }, get ui() { return ui; }, get gfxHigh() { return gfxHigh; },
   setCam(yaw, pitch, dist) { camYaw = yaw; camPitch = pitch; camDist = dist; },
-  unsheath, startNewLife, finishTask, moveLog, attackTurns, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
+  unsheath, startNewLife, finishTask, moveLog, attackTurns, freeSpot, showRings: () => showRings(), CH1_QUESTS, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
 };
 
 const clock = new THREE.Clock();
@@ -4058,6 +4169,7 @@ function frame() {
     updatePickups(dt);
     updateCompanion(dt);
     updateAcademy(dt);
+    if (frameNo % 30 === 0) checkChapterQuest();
     updateSquadMission(dt);
     updateEffects(dt);
     updateParticles(dt);
@@ -4075,6 +4187,8 @@ function frame() {
     if (frameNo % 2 === 0) updateHUD();
     if (frameNo % 4 === 0) drawMap(mini, 180, 180, P.pos.x, P.pos.z, 0.9, false);
   }
+  // The heat-haze pass only runs while something hot is on screen.
+  hazePass.enabled = quality === 'high' && hazeUniforms.uCount.value > 0;
   if (gfxHigh) composer.render(); else renderer.render(scene, camera);
 }
 showTitle();
