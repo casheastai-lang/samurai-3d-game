@@ -457,7 +457,8 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.code === 'Escape') {
     if (ui === 'map') toggleMap();
-    else if (['shop', 'shrine', 'dialog', 'help', 'inventory', 'victory'].includes(ui)) closeModal();
+    else if (['shop', 'shrine', 'dialog', 'help', 'inventory', 'victory', 'pause'].includes(ui)) closeModal();
+    else if (!ui && started) showPause();
     return;
   }
   if (ui === 'map' && e.code === 'KeyM') { toggleMap(); return; }
@@ -2095,12 +2096,19 @@ modalBox.addEventListener('click', e => {
   switch (act) {
     case 'close': closeModal(); break;
     case 'new': startGame(null); openCreator(true); break;
-    case 'continue': startGame(loadSave()); break;
+    case 'continue': if (!freshStart('continue')) startGame(loadSave()); break;
     case 'chapter': startChapter(Number(arg), false); break;
     case 'chapterGo': startChapter(Number(arg), true); break;
     case 'menu': showTitle(); break;
     case 'howto': showHelp(true); break;
     case 'quality': setQuality(arg); showTitle(); break;
+    case 'pause': showPause(); break;
+    case 'pauseQuality': setQuality(arg); showPause(); break;
+    case 'pauseHelp': showHelp('pause'); break;
+    case 'saveGame': save(); showPause('Game saved. Continue from the main menu to pick up where you left off.'); break;
+    case 'toMenu': leaveToMenu(); break;
+    case 'newGame': openModal(`<h2>Start a new game?</h2><p>Your current game is saved first. On the main menu, pick Chapter 1 to start over at Quest 1; that replaces your save.</p>
+      <div class="btns"><button data-act="toMenu">Save and go to the main menu</button><button class="secondary" data-act="pause">Back</button></div>`, 'pause'); break;
     case 'buy': buy(arg); break;
     case 'tab': shopTab = arg; openShop(shopTown, shopDef); break;
     case 'equipW': equipWeapon(arg); break;
@@ -2151,6 +2159,7 @@ const CONTROLS_HTML = `
     <kbd>1 / 2</kbd><span>Drink a healing potion / elixir</span>
     <kbd>I</kbd><span>Inventory: swap swords and outfits</span>
     <kbd>M / H / G</kbd><span>World map / this help / graphics quality</span>
+    <kbd>Esc</kbd><span>Menu: save, go to the main menu or start a new game</span>
   </div>`;
 
 // ============================================================ Main menu
@@ -2183,16 +2192,51 @@ function startChapter(n, confirmed) {
       <div class="btns"><button data-act="chapterGo|${n}">Start Chapter ${n}</button><button class="secondary" data-act="menu">Back</button></div>`, 'title');
     return;
   }
+  if (!chapter2Unlocked() && n === 2) { showTitle(); return; }
+  if (freshStart('chapter' + n)) return;
   if (n === 1) { startGame(null); openCreator(true); return; }
-  if (!chapter2Unlocked()) { showTitle(); return; }
   // Chapter 2 opens on the Demon King's curse, then the choice of village.
   startGame({ bossDead: true });
   showCurse();
 }
+// ============================================================ Pause menu
+// Esc or the menu button. The world is frozen while it is open.
+function showPause(note = '') {
+  const q = k => `<button class="qbtn ${quality === k ? 'on' : ''}" data-act="pauseQuality|${k}">${QUALITY[k].name}</button>`;
+  const where = P.life ? `Chapter 2 &middot; Age ${P.life.age}` : `Chapter 1 &middot; Quest ${Math.min(P.quest + 1, CH1_QUESTS.length)} of ${CH1_QUESTS.length}`;
+  openModal(`<h2>Paused</h2><p class="sub center">${where} &middot; Lv ${P.lvl}</p>
+    ${note ? `<p class="note center">${note}</p>` : ''}
+    <div class="menu">
+      <button class="chapter cont" data-act="close"><b>Resume</b><span>Back to the road (Esc).</span></button>
+      <button class="chapter" data-act="saveGame"><b>Save game</b><span>Save your progress now. You start again at the last town you visited.</span></button>
+      <button class="chapter" data-act="toMenu"><b>Main menu</b><span>Saves first, then goes to the main menu.</span></button>
+      <button class="chapter" data-act="newGame"><b>New game</b><span>Start over from Chapter 1, Quest 1.</span></button>
+      <div class="qrow"><span>Graphics</span>${q('low')}${q('medium')}${q('high')}</div>
+      <div class="btns"><button class="secondary" data-act="pauseHelp">How to play</button></div>
+    </div>`, 'pause');
+}
+// Played worlds keep their defeated enemies and opened portals, so a new start
+// after leaving to the menu reloads the page and runs the choice on a clean world.
+let playedThisLoad = false;
+const BOOT_KEY = 'roninsroad.boot';
+function freshStart(act) {
+  if (!playedThisLoad) return false;
+  try { sessionStorage.setItem(BOOT_KEY, act); } catch { return false; }
+  openModal('<h2>Loading&hellip;</h2>', 'title');
+  location.reload();
+  return true;
+}
+function leaveToMenu() {
+  save();
+  started = false;
+  P.lock = null;
+  $('hud').classList.add('hidden');
+  showTitle();
+}
 function showHelp(fromMenu = false) {
   openModal(`<h2>How to play</h2>${CONTROLS_HTML}
     <p class="sub">Towns are safe: demons will not follow you inside. Shrines restore health, save your progress and let you travel to any town you have found. Defeat a ninja master to open the portal in their base.</p>
-    <div class="btns">${fromMenu ? '<button data-act="menu">Back to the menu</button>' : '<button data-act="close">Back to the road</button>'}</div>`, fromMenu ? 'title' : 'help');
+    <div class="btns">${fromMenu === 'pause' ? '<button data-act="pause">Back</button>' : fromMenu ? '<button data-act="menu">Back to the menu</button>' : '<button data-act="close">Back to the road</button>'}</div>`, fromMenu === 'pause' ? 'pause' : fromMenu ? 'title' : 'help');
 }
 
 function nearInteract() {
@@ -4116,6 +4160,7 @@ function startGame(s) {
   closeModal();
   $('hud').classList.remove('hidden');
   started = true;
+  playedThisLoad = true;
   if (P.life && P.life.task?.type === 'gather') spawnPickups(P.life.task.n - P.life.task.have + 1);
   if (P.life && !P.life.task) setTimeout(nextTask, 1500);
   banner(TOWNS[P.lastTown].name, P.life ? `Age ${P.life.age} · your new life continues` : s ? 'Your journey continues' : 'Talk to the elder, then head north', 3);
@@ -4135,7 +4180,7 @@ window.__game = {
   renderer, P, enemies, TOWNS, interactables, NINJA_BASES, DEMON_BASES, projectiles,
   get boss() { return boss; }, get ui() { return ui; }, get gfxHigh() { return gfxHigh; },
   setCam(yaw, pitch, dist) { camYaw = yaw; camPitch = pitch; camDist = dist; },
-  unsheath, startNewLife, finishTask, moveLog, attackTurns, freeSpot, showRings: () => showRings(), CH1_QUESTS, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
+  unsheath, startNewLife, showPause, finishTask, moveLog, attackTurns, freeSpot, showRings: () => showRings(), CH1_QUESTS, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
 };
 
 const clock = new THREE.Clock();
@@ -4191,5 +4236,16 @@ function frame() {
   hazePass.enabled = quality === 'high' && hazeUniforms.uCount.value > 0;
   if (gfxHigh) composer.render(); else renderer.render(scene, camera);
 }
-showTitle();
+$('menuBtn').addEventListener('click', () => { if (started && !ui) showPause(); });
+// The browser swallows Esc while the mouse is captured, so releasing the mouse opens the menu.
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && started && !ui && !P.dead) showPause();
+});
+{
+  let boot = null;
+  try { boot = sessionStorage.getItem(BOOT_KEY); sessionStorage.removeItem(BOOT_KEY); } catch { /* no session storage */ }
+  if (boot === 'continue' && loadSave()) startGame(loadSave());
+  else if (boot === 'chapter1' || boot === 'chapter2') startChapter(Number(boot.slice(-1)), true);
+  else showTitle();
+}
 frame();

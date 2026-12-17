@@ -20,6 +20,7 @@ The game opens on a main menu:
 - **Continue** picks up your saved game.
 - **Chapter 1 · The Tokaido Road** starts a new journey at Quest 1 in Sakura Village.
 - **Chapter 2 · A New Life** stays locked until you defeat the Demon King in Chapter 1.
+- **Esc** (or the ☰ Menu button) pauses the game: resume, save, go back to the main menu or start a new game.
 - **Graphics** sets Low, Medium or High. G switches it in game, and the game drops a level by itself if it is running slowly.
 
 Chapter 1 has ten quests, shown at the top of the screen with a gold and XP reward for each:

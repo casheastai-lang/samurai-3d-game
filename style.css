@@ -280,3 +280,9 @@ button.secondary:hover:not(:disabled) { background: #3a322b; }
 .qrow span { width: 80px; color: var(--muted); font-weight: 700; }
 .qbtn { background: #2a2420; border-color: var(--edge); font-size: 14px; padding: 6px 14px; }
 .qbtn.on { background: #6e1d16; border-color: #c0392b; }
+
+#menuBtn {
+  position: fixed; top: 16px; right: 212px; padding: 6px 12px; font-size: 14px;
+  background: rgba(12, 10, 9, 0.62); border: 1px solid var(--edge); color: inherit;
+}
+.note.center { color: var(--gold); }
