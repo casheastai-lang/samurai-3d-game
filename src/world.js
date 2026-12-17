@@ -271,9 +271,43 @@ function addWind(mat, strength, heightScale) {
   };
 }
 
+// Cut a finished terrain grid into square tiles, so the GPU only draws the tiles in view
+// and within the draw distance instead of the whole map every frame.
+function addTiles(geo, wSeg, hSeg, tileSeg, mat) {
+  const cols = wSeg + 1, attrs = Object.entries(geo.attributes);
+  for (let ty = 0; ty < hSeg; ty += tileSeg) {
+    for (let tx = 0; tx < wSeg; tx += tileSeg) {
+      const x1 = Math.min(tx + tileSeg, wSeg), y1 = Math.min(ty + tileSeg, hSeg);
+      const tw = x1 - tx + 1, th = y1 - ty + 1;
+      const tile = new THREE.BufferGeometry();
+      for (const [name, a] of attrs) {
+        const n = a.itemSize, out = new Float32Array(tw * th * n);
+        for (let y = 0; y < th; y++) {
+          const from = ((ty + y) * cols + tx) * n;
+          out.set(a.array.subarray(from, from + tw * n), y * tw * n);
+        }
+        tile.setAttribute(name, new THREE.BufferAttribute(out, n));
+      }
+      const idx = [];
+      for (let y = 0; y < th - 1; y++) for (let x = 0; x < tw - 1; x++) {
+        const a = y * tw + x, b = a + tw, c = b + 1, d = a + 1;
+        idx.push(a, b, d, b, c, d);
+      }
+      tile.setIndex(idx);
+      tile.computeBoundingSphere();
+      tile.computeBoundingBox();
+      const m = new THREE.Mesh(tile, mat);
+      m.receiveShadow = true;
+      scene.add(m);
+    }
+  }
+  geo.dispose();
+}
+
 function buildTerrain() {
   const minX = -440, maxX = 440, minZ = BOUNDS.minZ - 110, maxZ = 210;
-  const geo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, 220, Math.round((maxZ - minZ) / 4));
+  const wSeg = 220, hSeg = Math.round((maxZ - minZ) / 4);
+  const geo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, wSeg, hSeg);
   geo.rotateX(-Math.PI / 2);
   geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
   const pos = geo.attributes.position;
@@ -310,9 +344,7 @@ function buildTerrain() {
   geo.computeVertexNormals();
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   detailTerrain(terrainMat);
-  const terrain = new THREE.Mesh(geo, terrainMat);
-  terrain.receiveShadow = true;
-  scene.add(terrain);
+  addTiles(geo, wSeg, hSeg, 24, terrainMat);
 
   // Dirt road ribbons on top of the terrain.
   const roadMat = new THREE.MeshLambertMaterial({ color: 0xa48a62, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -598,9 +630,26 @@ function chunkedInstances(geo, mat, list, { cell, range, shadow = true, tint = n
     scene.add(im);
   }
 }
-function updateChunks(px, pz) {
+// Static world pieces (buildings, walls, terrain tiles...) past the draw distance are
+// hidden: fog has already turned them into flat sky color, so drawing them is wasted work.
+const culled = [];
+function collectCullables(skip) {
+  const box = new THREE.Box3(), sphere = new THREE.Sphere();
+  for (const o of scene.children) {
+    if (skip.has(o) || o.isLight || o.userData.noCull) continue;
+    box.setFromObject(o);
+    if (box.isEmpty()) continue;
+    box.getBoundingSphere(sphere);
+    culled.push({ o, x: sphere.center.x, z: sphere.center.z, r: sphere.radius });
+  }
+}
+function updateChunks(px, pz, view = 300) {
   for (const c of chunks) {
-    c.mesh.visible = (!c.grass || grassEnabled) && Math.hypot(c.x - px, c.z - pz) < c.range;
+    c.mesh.visible = (!c.grass || grassEnabled) && Math.hypot(c.x - px, c.z - pz) < Math.min(c.range, view);
+  }
+  for (const c of culled) {
+    const on = Math.hypot(c.x - px, c.z - pz) - c.r < view;
+    if (c.o.visible !== on) c.o.visible = on;
   }
 }
 function setGrassEnabled(on) { grassEnabled = on; }
@@ -1772,9 +1821,7 @@ function buildNewWorld() {
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   detailTerrain(mat);
-  const ground = new THREE.Mesh(geo, mat);
-  ground.receiveShadow = true;
-  scene.add(ground);
+  addTiles(geo, seg, seg, 10, mat);
 
   // ---- The sea around the island.
   const seaNormal = waterNormalTex().clone(); seaNormal.repeat.set(60, 60); seaNormal.needsUpdate = true;
@@ -2005,6 +2052,7 @@ function buildWorld(sc) {
   DEMON_BASES.forEach(buildDemonBase);
   buildNewWorld();
   buildInteriors();
+  collectCullables(new Set([skyMesh, ...clouds, ...overworldOnly, ...chunks.map(c => c.mesh), ...villagers.map(v => v.rig.root)]));
 }
 
 export {

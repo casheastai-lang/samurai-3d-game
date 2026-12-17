@@ -32,11 +32,25 @@ import {
 // ============================================================ Renderer, scene, post-processing
 // Anime look: cel shading is patched into every lit material before anything compiles.
 applyToonShading();
+// Hidden objects (pooled effects, far enemies, culled towns: most of the 60,000 in the
+// scene) skip the per-frame matrix update. They are flagged, so the frame they are shown
+// again recomputes them and their children. Switched on once the world is built.
+let skipHiddenMatrices = false;
+{
+  const update = THREE.Object3D.prototype.updateMatrixWorld;
+  THREE.Object3D.prototype.updateMatrixWorld = function (force) {
+    if (skipHiddenMatrices && !this.visible) { this.matrixWorldNeedsUpdate = true; return; }
+    update.call(this, force);
+  };
+}
 const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Plain PCF: crisp anime shadows at a third of the soft filter's cost.
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+let shadowDirty = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
@@ -107,7 +121,7 @@ function refreshEnvironment(key) {
 const QUALITY = {
   low: { name: 'Low', pr: 1, shadow: 1024, samples: 0, rays: 0 },
   medium: { name: 'Medium', pr: 1, shadow: 1536, samples: 0, rays: 8 },
-  high: { name: 'High', pr: 1.5, shadow: 2048, samples: 4, rays: 24 },
+  high: { name: 'High', pr: 1.25, shadow: 2048, samples: 4, rays: 24 },
 };
 let quality = 'high';
 try { const q = localStorage.getItem('roninsroad.gfx'); if (QUALITY[q]) quality = q; } catch { /* default high */ }
@@ -133,6 +147,7 @@ function applyGfx() {
   if (sun.shadow.mapSize.x !== ms) {
     sun.shadow.mapSize.set(ms, ms);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    shadowDirty = true;
   }
 }
 function tuneResolution(rawDt) {
@@ -4177,12 +4192,14 @@ rebuildPlayerRig();
 placeAtTown(0);
 updateChunks(P.pos.x, P.pos.z);
 window.__game = {
-  renderer, P, enemies, TOWNS, interactables, NINJA_BASES, DEMON_BASES, projectiles,
+  renderer, scene, camera, sun, composer, inkPass, bloom, setQuality: q => setQuality(q), P, enemies, TOWNS, interactables, NINJA_BASES, DEMON_BASES, projectiles,
   get boss() { return boss; }, get ui() { return ui; }, get gfxHigh() { return gfxHigh; },
   setCam(yaw, pitch, dist) { camYaw = yaw; camPitch = pitch; camDist = dist; },
   unsheath, startNewLife, showPause, finishTask, moveLog, attackTurns, freeSpot, showRings: () => showRings(), CH1_QUESTS, SUN_DIR, get echo() { return echo; }, nwSite, ELEMENTS, rooms, companions,
 };
 
+const cullAt = new THREE.Vector3();
+skipHiddenMatrices = true;
 const clock = new THREE.Clock();
 let frameNo = 0;
 function frame() {
@@ -4191,7 +4208,11 @@ function frame() {
   let dt = Math.min(0.05, rawDt);
   frameNo++;
   tuneResolution(rawDt);
-  if (frameNo % 8 === 0) updateChunks(P.pos.x, P.pos.z);
+  // Every 8 frames, or at once after a jump (fast travel, entering a house).
+  if (frameNo % 8 === 0 || Math.hypot(camera.position.x - cullAt.x, camera.position.z - cullAt.z) > 40) {
+    cullAt.copy(camera.position);
+    updateChunks(camera.position.x, camera.position.z, scene.fog.far + 40);
+  }
   if (started && !ui) {
     if (hitstop > 0) { hitstop -= dt; dt *= 0.08; }
     else if (slowmo > 0) { slowmo -= dt; dt *= 0.35; }
@@ -4234,6 +4255,9 @@ function frame() {
   }
   // The heat-haze pass only runs while something hot is on screen.
   hazePass.enabled = quality === 'high' && hazeUniforms.uCount.value > 0;
+  // The sun never moves, so the shadow map only needs redrawing every other frame.
+  renderer.shadowMap.needsUpdate = frameNo % 2 === 0 || shadowDirty;
+  shadowDirty = false;
   if (gfxHigh) composer.render(); else renderer.render(scene, camera);
 }
 $('menuBtn').addEventListener('click', () => { if (started && !ui) showPause(); });

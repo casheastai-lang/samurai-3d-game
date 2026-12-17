@@ -22,6 +22,7 @@ The game opens on a main menu:
 - **Chapter 2 · A New Life** stays locked until you defeat the Demon King in Chapter 1.
 - **Esc** (or the ☰ Menu button) pauses the game: resume, save, go back to the main menu or start a new game.
 - **Graphics** sets Low, Medium or High. G switches it in game, and the game drops a level by itself if it is running slowly.
+  To keep High smooth, the game only draws what you can see: the ground is cut into tiles, towns hidden in the fog are skipped, hidden objects cost nothing, and shadows redraw every other frame.
 
 Chapter 1 has ten quests, shown at the top of the screen with a gold and XP reward for each:
 1. Talk to the elder.
